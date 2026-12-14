@@ -244,7 +244,7 @@ function renderFilteredVacancies(list) {
     return b.publishedAt.localeCompare(a.publishedAt);
   });
 
-  document.getElementById("result-count").textContent = `Знайдено ${filtered.length} вакансій`;
+  document.getElementById("result-count").textContent = `Вакансій знайдено — ${filtered.length}`;
   document.getElementById("results").innerHTML = filtered.length
     ? filtered.map(jobCardHtml).join("")
     : '<div class="empty-state">Нічого не знайдено. Спробуйте змінити фільтри.</div>';
@@ -300,9 +300,32 @@ function initSubscribeBox(list) {
   renderSubscriptions(list);
 }
 
+function stillOpen(v) {
+  return !v.expiresAt || v.expiresAt.slice(0, 10) >= todayIsoDate();
+}
+function jobCollection(key) {
+  const rules = {
+    journalists: v => /журналіст|кореспондент|репортер|journalist|reporter/i.test(v.title),
+    editors: v => /редактор|editor/i.test(v.title),
+    communications: v => /комунікац|прес[- ]?(?:служ|секретар|офіцер)|зв[’ʼ']язк.{1,6}громадськ|\bpr\b|communications/i.test(v.title),
+    remote: v => v.remoteOk || v.format === "remote",
+    kyiv: v => /^(м\.\s*)?Київ$/i.test(v.region),
+    lviv: v => /^(м\.\s*)?Львів(ська область)?$/i.test(v.region)
+  };
+  const items = allVacancies().filter(rules[key]).sort((a,b) => b.publishedAt.localeCompare(a.publishedAt));
+  document.getElementById("results").innerHTML = items.map(jobCardHtml).join("") ||
+    '<p>Зараз у цій добірці немає відкритих вакансій. <a href="/">Переглянути всі вакансії</a></p>';
+  if (!items.length) markClosed();
+}
+function markClosed() {
+  const robots = document.createElement("meta");
+  robots.name = "robots";
+  robots.content = "noindex, follow";
+  document.head.append(robots);
+}
 function allVacancies() {
   const imported = typeof IMPORTED_VACANCIES !== "undefined" ? IMPORTED_VACANCIES : [];
-  return VACANCIES.concat(imported).filter((v) => v.active).concat(getMyVacancies().filter((v) => v.status === "active"));
+  return VACANCIES.concat(imported).filter((v) => v.active).concat(getMyVacancies().filter((v) => v.status === "active")).filter(stillOpen);
 }
 
 function initVacanciesPage() {
@@ -317,8 +340,32 @@ function initVacanciesPage() {
 function initVacancyDetail() {
   const v = allVacancies().find((x) => x.id === qs("id"));
   const el = document.getElementById("vacancy-detail");
-  if (!v) { el.innerHTML = '<div class="empty-state">Вакансію не знайдено або її публікацію завершено. <a href="index.html">До каталогу вакансій →</a></div>'; return; }
-  document.title = `${v.title} — ${companyName(v)} · ProMedia Jobs`;
+  if (!v) { markClosed(); el.innerHTML = '<div class="empty-state">Вакансію не знайдено або її публікацію завершено. <a href="index.html">До каталогу вакансій →</a></div>'; return; }
+  document.title = `${v.title} — ${formatSalary(v)} | ProMedia Jobs`;
+  const canonical = document.createElement("link");
+  canonical.rel = "canonical";
+  canonical.href = "https://jobs.promedia.report/vacancy.html?id=" + encodeURIComponent(v.id);
+  document.head.append(canonical);
+  const meta = document.createElement("meta");
+  meta.name = "description";
+  meta.content = [v.title, locationText(v), formatSalary(v), companyName(v), v.expiresAt && "До " + v.expiresAt].filter(Boolean).join(" · ");
+  document.head.append(meta);
+  // Employment-service branches are contacts, not necessarily hiring organizations.
+  if (v.direct && v.companyId && companyOf(v.companyId) && VACANCIES.includes(v)
+      && v.moderationStatus === "approved" && !v.source && v.publishedAt && v.expiresAt
+      && v.country === "Україна" && v.region && v.region !== "Вся Україна"
+      && v.format !== "remote" && v.responsibilities?.length) {
+    const ld = document.createElement("script");
+    ld.type = "application/ld+json";
+    ld.textContent = JSON.stringify({
+      "@context":"https://schema.org", "@type":"JobPosting", title:v.title,
+      datePosted:v.publishedAt, validThrough:v.expiresAt, url:canonical.href,
+      description:[...v.responsibilities,...(v.mustHave||[])].map(x => "<p>"+esc(x)+"</p>").join(""),
+      hiringOrganization:{"@type":"Organization",name:companyName(v)},
+      jobLocation:{"@type":"Place",address:{"@type":"PostalAddress",addressCountry:"UA",addressRegion:v.region}}
+    });
+    document.head.append(ld);
+  }
   const dl = daysLeft(v.expiresAt);
   const sources = vacancySources(v);
   const source = primarySource(v);
@@ -429,7 +476,7 @@ function initCompanyPage() {
       <div class="jc-company">${esc(c.industry)} · ${esc(c.city)} · <a href="${esc(safeUrl("https://" + companySite))}" target="_blank" rel="noopener">${esc(companySite)}</a></div>
     </div>`;
   document.getElementById("company-desc").textContent = c.desc;
-  const open = VACANCIES.filter((v) => v.companyId === c.id && v.active)
+  const open = VACANCIES.filter((v) => v.companyId === c.id && v.active && stillOpen(v))
     .concat(cp ? getMyVacancies().filter((v) => v.status === "active") : []);
   document.getElementById("company-vacancies").innerHTML = open.length
     ? open.map(jobCardHtml).join("")
