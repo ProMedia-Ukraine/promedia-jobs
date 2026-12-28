@@ -281,3 +281,6 @@ img, svg { max-width: 100%; display: block; }
 
 /* Вузький екран і велике збільшення (28.12.2026). */
 @media (max-width: 380px) { .auth-card { padding: 24px 16px; } .auth-tabs button { padding: 9px 4px; } }
+
+@media (max-width: 380px) { .btn-block { min-width: 0; padding: 12px 12px; white-space: normal; text-align: center; } }
+.btn { max-width: 100%; overflow-wrap: anywhere; }
